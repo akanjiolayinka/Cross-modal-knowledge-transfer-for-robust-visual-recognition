@@ -1,262 +1,254 @@
+# Cross-Modal Knowledge Transfer for Robust Visual Recognition
 
-# Cross-Modal Knowledge Transfer for Robust Visual Recognition Under Missing Modalities
+This repository contains an implementation baseline and research scaffold for
+RGB-D semantic segmentation under missing and corrupted modalities. It is
+designed for later use with datasets prepared locally. No dataset, pretrained
+weights, or experiment results are included.
 
-## Overview
+## Research problem
 
-This research investigates how multimodal computer vision models can maintain reliable visual recognition performance when one or more input modalities are missing, incomplete, noisy, or corrupted.
+RGB and depth provide complementary appearance and geometry cues. A deployed
+system may lose a sensor or receive unreliable measurements, so a model trained
+only with complete inputs can become brittle. This project provides a small
+framework to compare RGB-only, depth-only, and RGB-D semantic segmentation and
+to measure the effect of controlled sensor corruptions. For example, an indoor
+robot may continue to receive camera images after its depth sensor fails, but
+lose direct geometric measurements.
 
-Modern computer vision systems increasingly rely on multiple modalities, such as RGB images and depth information, to understand visual environments. While combining these modalities can improve recognition and scene understanding, real-world sensing conditions are not always reliable. Cameras may malfunction, depth sensors may produce noisy measurements, and certain modalities may become completely unavailable.
+The research question is whether information transferred between modality
+representations can support segmentation when sensor inputs are incomplete or
+corrupted. The code implements a simple baseline for investigation; it does not
+establish novelty or demonstrate an improvement.
 
-This research explores cross-modal knowledge transfer as a way of improving model robustness under these conditions.
+## Research objectives and questions
 
-The primary focus is RGB-D semantic segmentation, where RGB and depth information are used jointly to understand and classify individual pixels in a scene.
+The implementation supports these planned investigations:
 
-## Research Problem
+- Measure segmentation performance with RGB and depth together and separately.
+- Evaluate missing-modality and selected input-corruption conditions.
+- Compare per-class and aggregate segmentation metrics across conditions.
+- Study whether pooled cross-modal feature context is useful.
 
-Most multimodal vision models are trained under the assumption that all input modalities will remain available during inference.
+Questions include how each unavailable modality affects mIoU, whether the
+implemented transfer baseline changes that degradation, and how results vary
+with controlled noise, blur, and missing depth pixels. Those are questions for
+future experiments, not findings reported by this repository.
 
-However, real-world applications frequently encounter sensor failures and incomplete observations. When a model loses access to one modality, its performance can deteriorate because it may have learned to depend heavily on information from that modality.
+## Implemented architecture
 
-The central research problem is:
+1. **Modality encoders:** separate two-stage convolutional RGB (3-channel) and
+   depth (1-channel) encoders produce feature maps at one-quarter input
+   resolution. With the default `base_channels: 64`, both outputs have shape
+   `[batch, 64, height/4, width/4]` up to convolutional rounding.
+2. **Cross-modal transfer:** each stream receives a learned, pooled channel
+   context from the other stream. When a modality is missing, the available
+   stream can form a context-derived feature for the missing branch. Explicit
+   availability indicators distinguish observed from synthesized features.
+   This is a deliberately simple baseline, not a claim of scientific novelty.
+3. **Availability-aware fusion:** encoded features and two explicit
+   availability indicators are fused.
+4. **Segmentation decoder:** feature refinement and bilinear upsampling produce
+   full-input-resolution class logits.
 
-**How can a multimodal visual recognition model maintain reliable performance when one input modality is missing or corrupted by transferring useful knowledge between available modalities?**
+The model accepts RGB-D, RGB-only, or depth-only inputs. A modality can also be
+disabled per sample using the explicit availability mask. At least one modality
+must be available for every sample. The only implemented training objective is
+cross entropy with a configurable ignore index; no distillation or feature
+alignment loss is currently used.
 
-## Research Objectives
-
-The research aims to:
-
-- Investigate the effects of missing and corrupted modalities on RGB-D visual recognition.
-- Examine how RGB and depth representations complement each other.
-- Explore cross-modal knowledge transfer for improving robustness.
-- Investigate knowledge distillation and feature alignment between modalities.
-- Develop a robust multimodal learning framework for incomplete sensor inputs.
-- Evaluate model performance under different modality failure conditions.
-- Investigate the trade-off between recognition accuracy, robustness, and computational efficiency.
-
-## Research Questions
-
-1. How does the absence of RGB or depth information affect multimodal semantic segmentation performance?
-2. Can knowledge learned from one modality compensate for information lost when another modality becomes unavailable?
-3. Can cross-modal knowledge transfer improve robustness under different sensor corruption conditions?
-4. How does the proposed approach compare with conventional RGB-only, depth-only, and RGB-D models?
-5. What is the computational cost of improving robustness through cross-modal knowledge transfer?
-
-## Proposed Research Direction
-
-The research investigates a multimodal learning framework consisting of the following components:
-
-### 1. Modality-Specific Feature Extraction
-
-Separate feature extraction pathways are used to learn representations from RGB images and depth maps.
-
-- RGB encoder: Extracts visual information such as colour, texture, edges, and appearance.
-- Depth encoder: Extracts geometric and spatial information about objects and their surroundings.
-
-### 2. Cross-Modal Knowledge Transfer
-
-Investigates mechanisms through which useful information learned from one modality can support the representation learning of another modality.
-
-Potential approaches include:
-
-- Cross-modal knowledge distillation.
-- Feature alignment.
-- Representation learning.
-- Cross-modal feature reconstruction.
-
-### 3. Multimodal Feature Fusion
-
-Combines complementary representations from RGB and depth information to support visual recognition.
-
-### 4. Semantic Segmentation
-
-A segmentation decoder generates pixel-level predictions to identify and classify objects and regions within an image.
-
-### 5. Missing-Modality Robustness
-
-The framework is evaluated under different input conditions, including missing, incomplete, and corrupted modalities.
-
-## Experimental Scenarios
-
-The research considers the following experimental conditions:
-
-| Experiment | Input Condition |
-|---|---|
-| RGB-D baseline | Both RGB and depth available |
-| RGB-only | Depth modality unavailable |
-| Depth-only | RGB modality unavailable |
-| Missing depth | Complete removal of depth information |
-| Missing RGB | Complete removal of RGB information |
-| Partial depth corruption | A portion of depth information is corrupted |
-| Noisy depth | Depth measurements contain noise |
-| Noisy RGB | RGB information contains visual noise |
-| Random missing pixels | Selected depth measurements are unavailable |
-
-These scenarios will be used to investigate the robustness and generalisation capabilities of the evaluated models.
-
-## Datasets
-
-### NYU Depth V2
-
-The primary dataset for this research.
-
-NYU Depth V2 contains paired RGB and depth images captured in indoor environments, together with semantic annotations.
-
-It supports research involving:
-
-- RGB-D scene understanding.
-- Semantic segmentation.
-- Depth-based visual recognition.
-- Multimodal feature learning.
-
-Dataset: https://cs.nyu.edu/~fergus/datasets/nyu_depth_v2.html
-
-### SUN RGB-D
-
-An additional RGB-D dataset for evaluating model generalisation across different indoor environments.
-
-It provides RGB images, depth information, and annotations for indoor scene understanding.
-
-Dataset: https://rgbd.cs.princeton.edu/
-
-## Evaluation Metrics
-
-The research considers the following evaluation metrics:
-
-| Metric | Purpose |
-|---|---|
-| Mean Intersection over Union (mIoU) | Measures semantic segmentation quality |
-| Pixel Accuracy | Measures correctly classified pixels |
-| Per-Class IoU | Evaluates performance across semantic categories |
-| Performance Degradation | Measures sensitivity to missing or corrupted modalities |
-| Parameter Count | Measures model size |
-| Inference Latency | Measures prediction speed |
-| Computational Cost | Examines the resources required by the model |
-
-## Baseline Models
-
-The experimental framework will consider comparisons between:
-
-- RGB-only segmentation models.
-- Depth-only segmentation models.
-- Conventional RGB-D fusion models.
-- Existing missing-modality robust learning approaches.
-- The proposed cross-modal knowledge transfer approach.
-
-The comparison will examine performance under both complete and incomplete modality conditions.
-
-## Technologies and Tools
-
-The research uses the following technologies:
-
-- **Python:** Primary programming language.
-- **PyTorch:** Deep learning framework.
-- **NumPy:** Numerical computation.
-- **OpenCV:** Image processing.
-- **Matplotlib:** Data visualisation.
-- **TorchMetrics:** Model evaluation.
-- **Git and GitHub:** Version control and research collaboration.
-- **MLflow:** Experiment tracking.
-
-## Project Structure
+## Repository structure
 
 ```text
-cross-modal-robustness/
-│
-├── README.md
-├── requirements.txt
-│
-├── configs/
-│   ├── rgb.yaml
-│   ├── depth.yaml
-│   └── rgbd.yaml
-│
-├── data/
-│   └── dataset_loader.py
-│
-├── models/
-│   ├── rgb_encoder.py
-│   ├── depth_encoder.py
-│   ├── fusion.py
-│   ├── knowledge_transfer.py
-│   └── segmentation_decoder.py
-│
-├── experiments/
-│   ├── missing_depth.py
-│   ├── missing_rgb.py
-│   ├── noise.py
-│   └── ablation.py
-│
-├── evaluation/
-│   ├── metrics.py
-│   └── robustness.py
-│
-├── notebooks/
-│   └── dataset_exploration.ipynb
-│
-├── results/
-│
-├── paper/
-│   ├── literature_review.md
-│   ├── methodology.md
-│   └── manuscript/
-│
-└── train.py
+.
+├── configs/                 # RGB, depth, RGB-D, and experiment YAML examples
+├── data/                    # Manifest dataset, preprocessing, and format docs
+├── evaluation/              # Confusion matrix, metrics, and prediction images
+├── experiments/             # Missing-modality and corruption helpers
+├── losses/                  # Segmentation cross-entropy
+├── models/                  # Encoders, transfer, fusion, decoder, full model
+├── notebooks/               # Notes; no notebook is currently included
+├── paper/                   # Research status and outline (not a manuscript)
+├── results/                 # Reserved for generated local outputs
+├── scripts/                 # Training, evaluation, and prediction entry points
+├── tests/                   # Unit tests (written, not executed in this audit)
+├── utils/                   # Config, device, and random-seed helpers
+├── .gitignore
+├── .python-version
+├── pyproject.toml
+└── requirements.txt
 ```
 
-## Reproducibility
+## Datasets and local preparation
 
-Reproducibility is an important consideration in this research.
+The intended primary dataset is [NYU Depth V2](https://cs.nyu.edu/~silberman/datasets/nyu_depth_v2.html);
+[SUN RGB-D](https://rgbd.cs.princeton.edu/) is a possible secondary dataset.
+There is **no raw archive decoder or dataset-specific class remapping** in this
+repository. The loader uses the same documented, locally prepared manifest
+format for either dataset. Prepare paired images, depth maps, integer
+class-index masks, and split CSVs yourself before training.
 
-Experiments should document:
+Expected example layout:
 
-- Dataset versions and preprocessing procedures.
-- Model architectures and configurations.
-- Training parameters and optimisation settings.
-- Random seeds.
-- Hardware and software environments.
-- Evaluation procedures.
-- Experimental results.
+```text
+/datasets/nyu_prepared/
+├── train.csv
+├── val.csv
+├── test.csv
+├── images/0001.jpg
+├── depth/0001.png
+└── labels/0001.png
+```
 
-All reported findings should be supported by actual experimental evidence.
+Each split CSV must contain these required columns:
 
-## Research Significance
+```csv
+rgb,depth,label
+images/0001.jpg,depth/0001.png,labels/0001.png
+```
 
-Reliable multimodal visual recognition is important for applications that operate in environments where sensor information may be incomplete or unreliable.
+Paths are relative to `dataset.root` unless absolute. The CSV defines the
+RGB/depth/label pairing; each listed RGB and depth input must already be
+spatially registered. Resizing does not correct sensor calibration or alignment.
+RGB is read as a colour image. Depth is a single
+channel image (including 16-bit PNG) or a two-dimensional `.npy` array; values
+are multiplied by `depth_scale` to convert to metres, then normalized by
+`depth_max_m`. Zero, negative, non-finite, and over-range depth is set to zero.
+Labels are single-channel integer class-index images, not colourized masks.
+Resize uses bilinear interpolation for RGB and nearest-neighbour for depth and
+labels. Training applies an aligned random horizontal flip.
 
-Potential application areas include:
+Use the dataset-specific number of classes and class mapping when preparing
+labels and configuring `dataset.num_classes`. The default configs show
+40 classes and an ignore index of 255 as an example; confirm that these match
+your prepared labels and chosen evaluation protocol. Missing manifests or
+sample files produce an error with the missing path. No dataset download is
+attempted.
 
-- Autonomous robotics.
-- Autonomous navigation.
-- Intelligent surveillance.
-- Indoor scene understanding.
-- Assistive technologies.
-- Smart environments.
-- Industrial computer vision.
+## Installation
 
-By investigating cross-modal knowledge transfer, this research seeks to contribute to the development of visual recognition systems that can operate more reliably under imperfect sensing conditions.
+Python 3.11 is specified in `.python-version`. Install dependencies in an
+environment you manage:
 
-## Research Scope
+```bash
+python -m pip install -r requirements.txt
+```
 
-The primary focus is RGB-D semantic segmentation and robustness against missing or corrupted modalities.
+The implementation uses PyTorch, NumPy, Pillow, and PyYAML. It does not
+automatically download pretrained weights; encoders are initialized from
+scratch.
 
-The research investigates the relationship between modality-specific representations, cross-modal knowledge transfer, multimodal fusion, and visual recognition performance.
+## Technologies
 
-The study also considers computational efficiency and the ability of the evaluated models to generalise across different visual environments.
+- Python 3.11 and PyTorch for model, optimization, and tensor transforms.
+- NumPy and Pillow for local image/depth/label input.
+- PyYAML for configuration loading.
+- `unittest`-style test cases are included, but running them requires separate
+  explicit authorization.
 
-## Research Integrity
+## Configuration
 
-This repository is intended for academic research.
+Edit one of `configs/rgb.yaml`, `configs/depth.yaml`, or `configs/rgbd.yaml`:
 
-Experimental results, performance comparisons, and research conclusions should reflect actual implementations and reproducible experiments.
+- `dataset.root`, split CSV names, `image_size`, class count, ignore index,
+  depth scale/range, and RGB normalization.
+- `model.base_channels` and the selected input `modalities`.
+- `model.cross_modal_transfer` enables or disables the transfer module; the
+  single-modality configs disable it and the RGB-D config enables it.
+- `training` batch size, epoch count, optimizer values, data-loader workers,
+  optimizer (`adam` or `adamw`), aligned horizontal-flip probability, RGB-D
+  modality dropout, and output directory.
+- `device` (`auto`, `cpu`, or a supported PyTorch device string) and `seed`.
 
-Any methods, datasets, and prior research used should be appropriately acknowledged and cited.
+The experiment config `configs/experiment.yaml` specifies available modalities
+and corruption type/severity for evaluation. Configuration is loaded with
+PyYAML's safe loader; paths are interpreted relative to the process working
+directory unless absolute.
 
----
+## Future execution
 
-**Research Area:** Computer Vision and Multimodal Learning
+The following commands are provided for future use after data preparation and
+with explicit authorization to execute project code. They were **not run** for
+this repository audit.
 
-**Primary Focus:** Cross-Modal Knowledge Transfer
+Train:
 
-**Core Problem:** Robust Visual Recognition Under Missing and Corrupted Modalities
+```bash
+python -m scripts.train --config configs/rgbd.yaml
+```
 
-**Framework:** PyTorch
+Checkpoints and JSON-lines epoch metrics are written under the configured
+`training.output_dir`. Training saves `last.pt` each epoch. RGB-only and
+depth-only training configurations are also provided. The RGB-D configuration
+uses per-sample modality dropout during training.
+
+Evaluate:
+
+```bash
+python -m scripts.evaluate --config configs/experiment.yaml \
+  --checkpoint checkpoints/rgbd/last.pt \
+  --output results/evaluation.json
+```
+
+The configured scenarios include complete modalities, each single modality,
+depth Gaussian noise/dropout, RGB Gaussian noise, and RGB blur. Corruption
+severity is interpreted by the selected operator. Results include pixel
+accuracy, per-class IoU, mean IoU, confusion matrix, and mIoU degradation from
+the `rgbd` scenario when it is present.
+
+Predict one pair or one available modality:
+
+```bash
+python -m scripts.predict --config configs/rgbd.yaml \
+  --checkpoint checkpoints/rgbd/last.pt \
+  --rgb /path/to/image.jpg --depth /path/to/depth.png \
+  --output results/prediction.png
+```
+
+Omit either input to predict using the remaining modality. Prediction output
+is a palette-indexed class map, not an overlaid visualization.
+
+## Experiments and metrics
+
+Implemented missing-modality conditions are RGB-D, RGB-only, and depth-only.
+Corruption helpers support additive Gaussian noise for RGB/depth, random depth
+pixel dropout, a partial depth band, average RGB blur, and horizontal RGB
+motion blur. They use PyTorch's random generator; set and record the seed for
+reproducible runs. The evaluation CLI currently exposes the configured
+scenario types but does not implement a full ablation runner or aggregate
+multi-seed analysis.
+
+The confusion-matrix metric implementation reports:
+
+- Pixel accuracy.
+- Per-class IoU; classes absent from both target and prediction are represented
+  by JSON `null` and excluded from mean IoU.
+- Mean IoU over classes with nonzero union.
+- The confusion matrix and mIoU difference from the complete RGB-D scenario.
+
+The code does not currently record parameter count, latency, or FLOPs.
+
+## Reproducibility and research integrity
+
+Python, NumPy, and PyTorch random seeds are initialized from the configuration.
+This does not guarantee bitwise determinism across devices or kernels.
+Document dataset release, local preparation and class mapping, split files,
+hardware/software environment, config, seed, checkpoint, and exact evaluation
+scenario for every result. Do not report outcomes until experiments have
+actually been run. No experimental result, baseline comparison, or claim of
+improved robustness is included here.
+
+## References
+
+- NYU Depth V2 dataset: https://cs.nyu.edu/~silberman/datasets/nyu_depth_v2.html
+- SUN RGB-D dataset: https://rgbd.cs.princeton.edu/
+- PyTorch: https://pytorch.org/
+
+## Current limitations
+
+- Dataset-specific archive parsing, split generation, and label remapping are
+  intentionally left to local preparation.
+- Config defaults, class mapping, depth scale, and image size need confirmation
+  against the prepared dataset.
+- Cross-modal transfer is a baseline implementation and needs literature-based
+  justification and empirical comparison.
+- No training, evaluation, prediction, or test run has been performed here.
