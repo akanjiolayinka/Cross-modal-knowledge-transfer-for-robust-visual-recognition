@@ -1,40 +1,36 @@
-seed: 42
-device: auto
 dataset:
   name: nyu_depth_v2
   root: data/nyu_depth_v2
-  test_csv: test.csv
-  image_size: [240, 320]
+  train_manifest: manifests/train.csv
+  validation_manifest: manifests/validation.csv
   num_classes: 40
   ignore_index: 255
-  depth_scale: 0.001
-  depth_max_m: 10.0
-  rgb_mean: [0.485, 0.456, 0.406]
-  rgb_std: [0.229, 0.224, 0.225]
+  depth_scale: 1000.0
+  image_size: [240, 320]
+
 model:
-  base_channels: 64
-  modalities: [rgb, depth]
-evaluation:
-  scenarios:
-    - name: rgbd
-      available: [rgb, depth]
-    - name: rgb_only
-      available: [rgb]
-    - name: depth_only
-      available: [depth]
-    - name: gaussian_depth
-      available: [rgb, depth]
-      corruption: depth_gaussian
-      severity: 0.05
-    - name: missing_depth_pixels
-      available: [rgb, depth]
-      corruption: depth_dropout
-      severity: 0.25
-    - name: gaussian_rgb
-      available: [rgb, depth]
-      corruption: rgb_gaussian
-      severity: 0.05
-    - name: rgb_blur
-      available: [rgb, depth]
-      corruption: rgb_blur
-      severity: 3
+  modality: rgbd
+  width: 32
+  knowledge_transfer: true
+
+training:
+  seed: 42
+  batch_size: 8
+  epochs: 50
+  learning_rate: 0.0003
+  weight_decay: 0.0001
+  optimizer: adamw
+  num_workers: 4
+  device: auto
+  output_dir: results/experiment
+  modality_dropout: 0.2
+
+loss:
+  cross_entropy_weight: 1.0
+  distillation_weight: 0.0
+
+experiment:
+  condition: complete
+  corruption: none
+  severity: 0.0
+  ablation: none

@@ -3,16 +3,20 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cross-modal-robustness"
+name = "cross-modal-robust-segmentation"
 version = "0.1.0"
-description = "RGB-D semantic segmentation under missing and corrupted modalities"
+description = "RGB-D semantic segmentation research under missing and corrupted modalities"
 requires-python = ">=3.11"
-dependencies = [
-    "torch>=2.1",
-    "numpy>=1.24",
-    "Pillow>=10.0",
-    "PyYAML>=6.0",
-]
 
 [tool.setuptools.packages.find]
 include = ["data*", "models*", "losses*", "experiments*", "evaluation*", "utils*", "scripts*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

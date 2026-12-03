@@ -1,254 +1,212 @@
 # Cross-Modal Knowledge Transfer for Robust Visual Recognition
 
-This repository contains an implementation baseline and research scaffold for
-RGB-D semantic segmentation under missing and corrupted modalities. It is
-designed for later use with datasets prepared locally. No dataset, pretrained
-weights, or experiment results are included.
+Research code for RGB-D semantic segmentation under missing and corrupted
+modalities. The primary task and dataset are indoor semantic segmentation on
+NYU Depth V2; a manifest-compatible adapter is also provided for SUN RGB-D.
+This repository contains implementation code and experiment definitions, not
+benchmark results. No dataset or pretrained weights are included.
 
-## Research problem
+## Research problem and motivation
 
-RGB and depth provide complementary appearance and geometry cues. A deployed
-system may lose a sensor or receive unreliable measurements, so a model trained
-only with complete inputs can become brittle. This project provides a small
-framework to compare RGB-only, depth-only, and RGB-D semantic segmentation and
-to measure the effect of controlled sensor corruptions. For example, an indoor
-robot may continue to receive camera images after its depth sensor fails, but
-lose direct geometric measurements.
+An RGB camera describes appearance—colour, texture, and visual boundaries.
+Depth describes distance and scene geometry. Using both can provide a richer
+scene representation, but real sensors may fail or produce degraded readings.
+The research question is whether cross-modal feature transfer can help a
+segmentation model remain useful when one source is missing or corrupted.
 
-The research question is whether information transferred between modality
-representations can support segmentation when sensor inputs are incomplete or
-corrupted. The code implements a simple baseline for investigation; it does not
-establish novelty or demonstrate an improvement.
+Research objectives include measuring complete-input performance, quantifying
+the effect of missing and corrupted RGB/depth, comparing RGB-only and
+depth-only baselines with RGB-D fusion, examining cross-modal transfer, and
+recording the accuracy/robustness/computation trade-off.
 
-## Research objectives and questions
+Research questions:
 
-The implementation supports these planned investigations:
-
-- Measure segmentation performance with RGB and depth together and separately.
-- Evaluate missing-modality and selected input-corruption conditions.
-- Compare per-class and aggregate segmentation metrics across conditions.
-- Study whether pooled cross-modal feature context is useful.
-
-Questions include how each unavailable modality affects mIoU, whether the
-implemented transfer baseline changes that degradation, and how results vary
-with controlled noise, blur, and missing depth pixels. Those are questions for
-future experiments, not findings reported by this repository.
+1. How does removing RGB or depth affect pixel-level segmentation?
+2. Can representations from one modality support the other under sensor failure?
+3. How sensitive are RGB, depth, and fused representations to controlled noise?
+4. How does cross-modal transfer affect segmentation performance and resource use?
 
 ## Implemented architecture
 
-1. **Modality encoders:** separate two-stage convolutional RGB (3-channel) and
-   depth (1-channel) encoders produce feature maps at one-quarter input
-   resolution. With the default `base_channels: 64`, both outputs have shape
-   `[batch, 64, height/4, width/4]` up to convolutional rounding.
-2. **Cross-modal transfer:** each stream receives a learned, pooled channel
-   context from the other stream. When a modality is missing, the available
-   stream can form a context-derived feature for the missing branch. Explicit
-   availability indicators distinguish observed from synthesized features.
-   This is a deliberately simple baseline, not a claim of scientific novelty.
-3. **Availability-aware fusion:** encoded features and two explicit
-   availability indicators are fused.
-4. **Segmentation decoder:** feature refinement and bilinear upsampling produce
-   full-input-resolution class logits.
+The model uses separate, lightweight four-stage convolutional encoders. The RGB
+encoder accepts three channels; the depth encoder accepts one. Both produce
+feature maps at 1/16 input resolution (256 channels at the default width of 32).
+A gated, bidirectional residual
+cross-modal feature-transfer block adds projected features from an available
+sensor to the other stream. When a modality is missing, the available stream
+can create a context-derived feature for that branch from its zeroed input.
+Availability planes distinguish observed inputs from synthesized branch
+features at fusion. This is an experimental mechanism, not a claim of novelty.
+Unavailable tensor values are sanitized and zeroed before encoding. The decoder
+upsamples class logits to the input resolution.
 
-The model accepts RGB-D, RGB-only, or depth-only inputs. A modality can also be
-disabled per sample using the explicit availability mask. At least one modality
-must be available for every sample. The only implemented training objective is
-cross entropy with a configurable ignore index; no distillation or feature
-alignment loss is currently used.
+```mermaid
+flowchart LR
+    RGB[RGB image] --> RE[RGB encoder]
+    DEP[Depth map] --> DE[Depth encoder]
+    RE --> KT{Gated cross-modal transfer}
+    DE --> KT
+    KT --> F[Availability-aware fusion]
+    RE -. masks when transfer disabled .-> F
+    DE -. masks when transfer disabled .-> F
+    F --> D[Segmentation decoder]
+    D --> OUT[Per-pixel class logits]
+```
+
+The encoders are intentionally small and do not load torchvision backbones or
+pretrained weights. This avoids hidden downloads and keeps the initial
+implementation straightforward; backbone comparisons can be added as a
+separately documented experiment.
+
+### Supported experiments
+
+- RGB-D, RGB-only, and depth-only configurations.
+- Complete inputs, missing RGB, and missing depth during evaluation.
+- Optional per-example modality dropout during training.
+- Gaussian RGB/depth noise, RGB local-average or directional blur, random
+  missing depth pixels, whole-sample depth dropout, and partial depth corruption.
+- Ablations disabling feature transfer, distillation, or modality dropout
+  through the individual YAML settings or `experiments.ablation.apply_ablation`.
+
+Distillation is a separate configurable auxiliary loss and is disabled by
+default. Feature alignment is not implemented. Corruption severities and
+modality conditions are explicit command-line/configuration choices.
 
 ## Repository structure
 
 ```text
 .
-├── configs/                 # RGB, depth, RGB-D, and experiment YAML examples
-├── data/                    # Manifest dataset, preprocessing, and format docs
-├── evaluation/              # Confusion matrix, metrics, and prediction images
-├── experiments/             # Missing-modality and corruption helpers
-├── losses/                  # Segmentation cross-entropy
-├── models/                  # Encoders, transfer, fusion, decoder, full model
-├── notebooks/               # Notes; no notebook is currently included
-├── paper/                   # Research status and outline (not a manuscript)
-├── results/                 # Reserved for generated local outputs
-├── scripts/                 # Training, evaluation, and prediction entry points
-├── tests/                   # Unit tests (written, not executed in this audit)
-├── utils/                   # Config, device, and random-seed helpers
+├── README.md
+├── configs/             # RGB, depth, RGB-D, and experiment YAML settings
+├── data/                 # Manifest-based datasets and aligned transforms
+├── evaluation/           # Metrics, robustness measurements, prediction output
+├── experiments/          # Missing-modality, corruption, and ablation helpers
+├── losses/               # Segmentation and optional distillation losses
+├── models/               # Encoders, transfer, fusion, and segmentation model
+├── notebooks/            # Dataset exploration guidance; no notebook included
+├── paper/                # Research framing and implementation notes
+├── results/              # Local outputs (ignored by Git)
+├── scripts/              # Training, evaluation, and prediction entry points
+├── tests/                # Focused tests (written, not executed)
+├── utils/                # Configuration, seeds, and device selection
 ├── .gitignore
 ├── .python-version
 ├── pyproject.toml
 └── requirements.txt
 ```
 
+## Technologies
+
+Python 3.11+, PyTorch, NumPy, Pillow, PyYAML, tqdm, matplotlib,
+pytest, and Ruff. OpenCV, pandas, scikit-learn, and experiment-tracking
+services are not required by the current implementation.
+
 ## Datasets and local preparation
 
-The intended primary dataset is [NYU Depth V2](https://cs.nyu.edu/~silberman/datasets/nyu_depth_v2.html);
-[SUN RGB-D](https://rgbd.cs.princeton.edu/) is a possible secondary dataset.
-There is **no raw archive decoder or dataset-specific class remapping** in this
-repository. The loader uses the same documented, locally prepared manifest
-format for either dataset. Prepare paired images, depth maps, integer
-class-index masks, and split CSVs yourself before training.
+The project never downloads data. Obtain datasets manually from their official
+sources and follow their terms:
 
-Expected example layout:
+- [NYU Depth V2](https://cs.nyu.edu/~silberman/datasets/nyu_depth_v2.html)
+- [SUN RGB-D](https://rgbd.cs.princeton.edu/)
+
+The adapters expect a CSV manifest with `rgb`, `depth`, and `label` columns.
+Each row contains paths relative to `dataset.root`; RGB and label paths may
+refer to ordinary image files, and depth should be readable by Pillow (such as
+16-bit PNG). The configured `depth_scale` converts raw depth units to metres.
+Masks must contain class IDs in `[0, num_classes - 1]`, with `ignore_index`
+(default `255`) reserved for ignored pixels. Prepare any dataset-specific label
+mapping yourself before generating the manifests.
+
+Example local layout:
 
 ```text
-/datasets/nyu_prepared/
-├── train.csv
-├── val.csv
-├── test.csv
-├── images/0001.jpg
-├── depth/0001.png
-└── labels/0001.png
+data/nyu_depth_v2/
+├── manifests/
+│   ├── train.csv
+│   └── validation.csv
+├── images/
+├── depth/
+└── labels/
 ```
 
-Each split CSV must contain these required columns:
+See [data/README.md](data/README.md). Local data paths and dataset files are
+excluded from version control.
 
-```csv
-rgb,depth,label
-images/0001.jpg,depth/0001.png,labels/0001.png
-```
+## Installation and configuration
 
-Paths are relative to `dataset.root` unless absolute. The CSV defines the
-RGB/depth/label pairing; each listed RGB and depth input must already be
-spatially registered. Resizing does not correct sensor calibration or alignment.
-RGB is read as a colour image. Depth is a single
-channel image (including 16-bit PNG) or a two-dimensional `.npy` array; values
-are multiplied by `depth_scale` to convert to metres, then normalized by
-`depth_max_m`. Zero, negative, non-finite, and over-range depth is set to zero.
-Labels are single-channel integer class-index images, not colourized masks.
-Resize uses bilinear interpolation for RGB and nearest-neighbour for depth and
-labels. Training applies an aligned random horizontal flip.
-
-Use the dataset-specific number of classes and class mapping when preparing
-labels and configuring `dataset.num_classes`. The default configs show
-40 classes and an ignore index of 255 as an example; confirm that these match
-your prepared labels and chosen evaluation protocol. Missing manifests or
-sample files produce an error with the missing path. No dataset download is
-attempted.
-
-## Installation
-
-Python 3.11 is specified in `.python-version`. Install dependencies in an
-environment you manage:
+The following are instructions for future use; **they have not been run as
+part of preparing this repository**. Create a Python 3.11 environment and
+install dependencies using your preferred package manager, then edit a
+configuration under `configs/`. For example, after considering the download
+size in your environment:
 
 ```bash
+python3.11 -m venv .venv
 python -m pip install -r requirements.txt
 ```
 
-The implementation uses PyTorch, NumPy, Pillow, and PyYAML. It does not
-automatically download pretrained weights; encoders are initialized from
-scratch.
+Set the dataset name, root, manifests,
+class count, image dimensions, model modality, device, and output directory.
+The supplied configurations use NYU Depth V2 roots as examples; they do not
+imply that the dataset is present.
 
-## Technologies
+Training configuration controls batch size, epochs, learning rate, optimizer
+weight decay, seed, worker count, and output directory. `model.modality` is
+`rgb`, `depth`, or `rgbd`. In the RGB-D configuration, set
+`training.modality_dropout` to a value from `0` to `1` to enable random
+training-time modality removal. `loss.distillation_weight` controls the
+optional auxiliary distillation objective.
 
-- Python 3.11 and PyTorch for model, optimization, and tensor transforms.
-- NumPy and Pillow for local image/depth/label input.
-- PyYAML for configuration loading.
-- `unittest`-style test cases are included, but running them requires separate
-  explicit authorization.
+## Future command examples
 
-## Configuration
-
-Edit one of `configs/rgb.yaml`, `configs/depth.yaml`, or `configs/rgbd.yaml`:
-
-- `dataset.root`, split CSV names, `image_size`, class count, ignore index,
-  depth scale/range, and RGB normalization.
-- `model.base_channels` and the selected input `modalities`.
-- `model.cross_modal_transfer` enables or disables the transfer module; the
-  single-modality configs disable it and the RGB-D config enables it.
-- `training` batch size, epoch count, optimizer values, data-loader workers,
-  optimizer (`adam` or `adamw`), aligned horizontal-flip probability, RGB-D
-  modality dropout, and output directory.
-- `device` (`auto`, `cpu`, or a supported PyTorch device string) and `seed`.
-
-The experiment config `configs/experiment.yaml` specifies available modalities
-and corruption type/severity for evaluation. Configuration is loaded with
-PyYAML's safe loader; paths are interpreted relative to the process working
-directory unless absolute.
-
-## Future execution
-
-The following commands are provided for future use after data preparation and
-with explicit authorization to execute project code. They were **not run** for
-this repository audit.
-
-Train:
+These commands are provided for use only after data and dependencies are
+available and execution is explicitly authorized:
 
 ```bash
 python -m scripts.train --config configs/rgbd.yaml
-```
-
-Checkpoints and JSON-lines epoch metrics are written under the configured
-`training.output_dir`. Training saves `last.pt` each epoch. RGB-only and
-depth-only training configurations are also provided. The RGB-D configuration
-uses per-sample modality dropout during training.
-
-Evaluate:
-
-```bash
-python -m scripts.evaluate --config configs/experiment.yaml \
-  --checkpoint checkpoints/rgbd/last.pt \
-  --output results/evaluation.json
-```
-
-The configured scenarios include complete modalities, each single modality,
-depth Gaussian noise/dropout, RGB Gaussian noise, and RGB blur. Corruption
-severity is interpreted by the selected operator. Results include pixel
-accuracy, per-class IoU, mean IoU, confusion matrix, and mIoU degradation from
-the `rgbd` scenario when it is present.
-
-Predict one pair or one available modality:
-
-```bash
+python -m scripts.evaluate --config configs/rgbd.yaml \
+  --checkpoint results/rgbd/latest.pt --condition missing_depth
+python -m scripts.evaluate --config configs/rgbd.yaml \
+  --checkpoint results/rgbd/latest.pt --corruption depth_noise --severity 0.1
 python -m scripts.predict --config configs/rgbd.yaml \
-  --checkpoint checkpoints/rgbd/last.pt \
-  --rgb /path/to/image.jpg --depth /path/to/depth.png \
-  --output results/prediction.png
+  --checkpoint results/rgbd/latest.pt --rgb path/to/image.jpg \
+  --depth path/to/depth.png --output results/prediction.png
+# After explicit authorization, run the focused unit suite:
+python -m pytest
 ```
 
-Omit either input to predict using the remaining modality. Prediction output
-is a palette-indexed class map, not an overlaid visualization.
+Evaluation supports complete, missing-RGB, and missing-depth conditions and
+the corruption types listed above. Prediction accepts either or both sensor
+paths subject to the checkpoint's configured modality. FLOPs are not currently
+reported because no additional profiling dependency is introduced. Parameter
+count, inference latency, and CUDA peak allocated memory helpers are available
+in `evaluation/robustness.py`.
 
-## Experiments and metrics
+## Metrics and reproducibility
 
-Implemented missing-modality conditions are RGB-D, RGB-only, and depth-only.
-Corruption helpers support additive Gaussian noise for RGB/depth, random depth
-pixel dropout, a partial depth band, average RGB blur, and horizontal RGB
-motion blur. They use PyTorch's random generator; set and record the seed for
-reproducible runs. The evaluation CLI currently exposes the configured
-scenario types but does not implement a full ablation runner or aggregate
-multi-seed analysis.
+Evaluation reports the confusion matrix, pixel accuracy, per-class IoU, and
+mean IoU. Classes absent from both target and prediction are represented by
+NaN in the metric API (and `null` in JSON output) and excluded from mean IoU;
+attempting to compute a metric with no valid labels raises an error.
+Robustness comparisons can report absolute and
+percentage score drops from a complete-input baseline.
 
-The confusion-matrix metric implementation reports:
+Training seeds Python, NumPy, and PyTorch. Checkpoints include model and
+optimizer states, epoch, configuration, and metrics. For a reproducible study,
+record dataset preparation and label mapping, software/hardware versions,
+configuration files, and all evaluation conditions alongside results.
 
-- Pixel accuracy.
-- Per-class IoU; classes absent from both target and prediction are represented
-  by JSON `null` and excluded from mean IoU.
-- Mean IoU over classes with nonzero union.
-- The confusion matrix and mIoU difference from the complete RGB-D scenario.
+## Research integrity and references
 
-The code does not currently record parameter count, latency, or FLOPs.
+No performance claims or benchmark values are reported. The model and
+experimental utilities are research scaffolding; their runtime behavior and
+scientific effectiveness remain to be established through properly authorized
+future experiments. Cite the datasets and methods used in any resulting work,
+and report actual measured results without substituting illustrative values.
 
-## Reproducibility and research integrity
+Dataset references:
 
-Python, NumPy, and PyTorch random seeds are initialized from the configuration.
-This does not guarantee bitwise determinism across devices or kernels.
-Document dataset release, local preparation and class mapping, split files,
-hardware/software environment, config, seed, checkpoint, and exact evaluation
-scenario for every result. Do not report outcomes until experiments have
-actually been run. No experimental result, baseline comparison, or claim of
-improved robustness is included here.
-
-## References
-
-- NYU Depth V2 dataset: https://cs.nyu.edu/~silberman/datasets/nyu_depth_v2.html
-- SUN RGB-D dataset: https://rgbd.cs.princeton.edu/
-- PyTorch: https://pytorch.org/
-
-## Current limitations
-
-- Dataset-specific archive parsing, split generation, and label remapping are
-  intentionally left to local preparation.
-- Config defaults, class mapping, depth scale, and image size need confirmation
-  against the prepared dataset.
-- Cross-modal transfer is a baseline implementation and needs literature-based
-  justification and empirical comparison.
-- No training, evaluation, prediction, or test run has been performed here.
+- Silberman, N. et al. *Indoor Segmentation and Support Inference from RGBD
+  Images*. ECCV 2012. [NYU Depth V2 project page](https://cs.nyu.edu/~silberman/datasets/nyu_depth_v2.html)
+- Song, S. et al. *SUN RGB-D: A RGB-D Scene Understanding Benchmark Suite*.
+  CVPR 2015. [SUN RGB-D project page](https://rgbd.cs.princeton.edu/)

@@ -1,29 +1,20 @@
-"""Utilities for saving indexed segmentation predictions as colour images."""
+"""Utilities for saving segmentation predictions as indexed PNG images."""
+
+from __future__ import annotations
 
 from pathlib import Path
 
 import numpy as np
-from PIL import Image
-from torch import Tensor
+import torch
+import matplotlib.pyplot as plt
 
 
-def save_prediction(prediction: Tensor, path: str | Path, num_classes: int) -> None:
-    """Save one class-index map using a deterministic generated palette."""
-    if not 1 <= num_classes <= 256:
-        raise ValueError("Palette PNG output requires num_classes between 1 and 256.")
-    array = prediction.detach().cpu().numpy().astype(np.uint8)
-    palette = np.zeros((256, 3), dtype=np.uint8)
-    for class_id in range(min(num_classes, 256)):
-        value = class_id
-        red = green = blue = 0
-        for bit in range(8):
-            red |= ((value >> 0) & 1) << (7 - bit)
-            green |= ((value >> 1) & 1) << (7 - bit)
-            blue |= ((value >> 2) & 1) << (7 - bit)
-            value >>= 3
-        palette[class_id] = (red, green, blue)
-    image = Image.fromarray(array, mode="P")
-    image.putpalette(palette.reshape(-1).tolist())
-    output = Path(path)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    image.save(output)
+def save_prediction(prediction: torch.Tensor, path: str | Path, num_classes: int) -> None:
+    """Save a 2-D class-index prediction as a colorized PNG."""
+    values = prediction.detach().to(device="cpu").squeeze().numpy()
+    if values.ndim != 2:
+        raise ValueError(f"Expected a 2-D prediction map; got shape {values.shape}.")
+    if num_classes <= 0 or np.any(values < 0) or np.any(values >= num_classes):
+        raise ValueError("Prediction contains class indices outside the configured class range.")
+    color_map = plt.get_cmap("tab20", num_classes)
+    plt.imsave(path, values, cmap=color_map, vmin=0, vmax=max(num_classes - 1, 1), format="png")

@@ -1,110 +1,150 @@
-"""Integrated RGB-D semantic segmentation model."""
+"""Configurable RGB, depth, and RGB-D segmentation model."""
+
+from __future__ import annotations
 
 import torch
-import torch.nn as nn
-from torch import Tensor
+from torch import nn
 
 from models.decoder import SegmentationDecoder
-from models.encoders import ModalityEncoder
-from models.fusion import ModalityFusion
-from models.knowledge_transfer import CrossModalTransfer
+from models.encoders import DepthEncoder, RGBEncoder
+from models.fusion import FeatureFusion
+from models.knowledge_transfer import CrossModalKnowledgeTransfer
 
 
-class RGBDSegmentationModel(nn.Module):
-    """Encode RGB and depth, transfer pooled context, fuse, and predict labels."""
+class SegmentationModel(nn.Module):
+    """Segment scenes with RGB, depth, or both inputs and explicit availability masks."""
 
     def __init__(
-        self, num_classes: int, base_channels: int = 64, use_transfer: bool = True
+        self,
+        num_classes: int,
+        modality: str = "rgbd",
+        width: int = 32,
+        knowledge_transfer: bool = True,
     ) -> None:
         super().__init__()
-        if num_classes < 1:
-            raise ValueError("num_classes must be positive.")
-        if base_channels < 16 or base_channels % 2:
-            raise ValueError("base_channels must be an even integer of at least 16.")
-        self.rgb_encoder = ModalityEncoder(3, base_channels)
-        self.depth_encoder = ModalityEncoder(1, base_channels)
-        self.transfer = CrossModalTransfer(base_channels) if use_transfer else None
-        self.fusion = ModalityFusion(base_channels)
-        self.decoder = SegmentationDecoder(base_channels, num_classes)
-
-    @staticmethod
-    def _availability(
-        rgb: Tensor | None,
-        depth: Tensor | None,
-        modality_mask: Tensor | None,
-        batch_size: int,
-        device: torch.device,
-    ) -> Tensor:
-        if modality_mask is None:
-            inferred = [rgb is not None, depth is not None]
-            return torch.tensor(inferred, device=device, dtype=torch.bool).expand(batch_size, 2)
-        availability = torch.as_tensor(modality_mask, device=device, dtype=torch.bool)
-        if availability.ndim == 1:
-            availability = availability.unsqueeze(0).expand(batch_size, -1)
-        if availability.shape != (batch_size, 2):
-            raise ValueError("modality_mask must have shape (2,) or (batch_size, 2).")
-        if rgb is None and availability[:, 0].any():
-            raise ValueError("RGB is marked available but no RGB tensor was provided.")
-        if depth is None and availability[:, 1].any():
-            raise ValueError("Depth is marked available but no depth tensor was provided.")
-        if not availability.any(dim=1).all():
-            raise ValueError("At least one modality must be available for every sample.")
-        return availability
-
-    def encode_modalities(
-        self,
-        rgb: Tensor | None,
-        depth: Tensor | None,
-        modality_mask: Tensor | None = None,
-    ) -> tuple[Tensor, Tensor, Tensor]:
-        """Return modality features after availability-aware cross-modal transfer."""
-        if rgb is None and depth is None:
-            raise ValueError("Provide at least one of rgb or depth.")
-        reference = rgb if rgb is not None else depth
-        assert reference is not None
-        if reference.ndim != 4:
-            raise ValueError("RGB and depth inputs must have shape (N,C,H,W).")
-        batch_size, _, height, width = reference.shape
-        if height < 1 or width < 1:
-            raise ValueError("RGB and depth inputs must have non-empty spatial dimensions.")
-        if rgb is not None and (rgb.ndim != 4 or rgb.shape[1] != 3):
-            raise ValueError("RGB input must have shape (N,3,H,W).")
-        if depth is not None and (depth.ndim != 4 or depth.shape[1] != 1):
-            raise ValueError("Depth input must have shape (N,1,H,W).")
-        if rgb is not None and depth is not None and rgb.shape[2:] != depth.shape[2:]:
-            raise ValueError("RGB and depth spatial dimensions must match.")
-        availability = self._availability(
-            rgb, depth, modality_mask, batch_size, reference.device
+        if modality not in {"rgb", "depth", "rgbd"}:
+            raise ValueError(f"modality must be 'rgb', 'depth', or 'rgbd'; got {modality!r}.")
+        self.modality = modality
+        self.rgb_encoder = RGBEncoder(width)
+        self.depth_encoder = DepthEncoder(width)
+        channels = self.rgb_encoder.out_channels
+        self.knowledge_transfer = (
+            CrossModalKnowledgeTransfer(channels) if knowledge_transfer else None
         )
-        if rgb is not None and rgb.shape[0] != batch_size:
-            raise ValueError("RGB and depth batch dimensions must match.")
-        if depth is not None and depth.shape[0] != batch_size:
-            raise ValueError("RGB and depth batch dimensions must match.")
+        self.fusion = FeatureFusion(channels)
+        self.decoder = SegmentationDecoder(channels, num_classes)
+        self.rgb_classifier = nn.Conv2d(channels, num_classes, kernel_size=1)
+        self.depth_classifier = nn.Conv2d(channels, num_classes, kernel_size=1)
+
+    def forward(
+        self,
+        rgb: torch.Tensor | None,
+        depth: torch.Tensor | None,
+        rgb_available: bool | torch.Tensor | None = None,
+        depth_available: bool | torch.Tensor | None = None,
+    ) -> dict[str, torch.Tensor]:
+        if rgb is None and depth is None:
+            raise ValueError(
+                "At least one modality tensor is required to determine batch and size."
+            )
+        reference = rgb if rgb is not None else depth
+        if reference is None:
+            raise ValueError("At least one modality tensor is required.")
+        if reference.ndim != 4:
+            raise ValueError(
+                f"Model inputs must be BCHW tensors; received shape {tuple(reference.shape)}."
+            )
+        batch_size, _, height, width = reference.shape
+        if height <= 0 or width <= 0:
+            raise ValueError("Model inputs must have non-empty spatial dimensions.")
+        device = reference.device
+        for name, inputs in (("RGB", rgb), ("depth", depth)):
+            if inputs is not None:
+                if inputs.ndim != 4:
+                    raise ValueError(
+                        f"{name} input must be BCHW; received shape {tuple(inputs.shape)}."
+                    )
+                expected_channels = 3 if name == "RGB" else 1
+                if inputs.shape[1] != expected_channels:
+                    raise ValueError(
+                        f"{name} input must have {expected_channels} channel(s); "
+                        f"got {inputs.shape[1]}."
+                    )
+                if inputs.shape[0] != batch_size:
+                    raise ValueError("RGB and depth batch dimensions must match.")
+                if inputs.shape[-2:] != (height, width):
+                    raise ValueError(
+                        f"{name} and the reference modality must have matching spatial sizes."
+                    )
+                if inputs.device != device:
+                    raise ValueError("RGB and depth inputs must be on the same device.")
+
+        rgb_mask = self._availability(rgb_available, rgb is not None, batch_size, device)
+        depth_mask = self._availability(
+            depth_available, depth is not None, batch_size, device
+        )
+        if self.modality == "rgb":
+            depth_mask = torch.zeros_like(depth_mask)
+        elif self.modality == "depth":
+            rgb_mask = torch.zeros_like(rgb_mask)
+        if torch.any(~(rgb_mask | depth_mask)):
+            raise ValueError("At least one modality must be available for every batch item.")
+
         if rgb is None:
             rgb = reference.new_zeros((batch_size, 3, height, width))
         if depth is None:
             depth = reference.new_zeros((batch_size, 1, height, width))
+        rgb = torch.nan_to_num(rgb, nan=0.0, posinf=0.0, neginf=0.0)
+        depth = torch.nan_to_num(depth, nan=0.0, posinf=0.0, neginf=0.0)
+        rgb = torch.where(rgb_mask.view(-1, 1, 1, 1), rgb, torch.zeros_like(rgb))
+        depth = torch.where(
+            depth_mask.view(-1, 1, 1, 1), depth, torch.zeros_like(depth)
+        )
         rgb_features = self.rgb_encoder(rgb)
         depth_features = self.depth_encoder(depth)
-        availability_map = availability.to(dtype=rgb_features.dtype)
-        rgb_features = rgb_features * availability_map[:, 0, None, None, None]
-        depth_features = depth_features * availability_map[:, 1, None, None, None]
-        if self.transfer is not None:
-            rgb_features, depth_features = self.transfer(
-                rgb_features, depth_features, availability
+        rgb_features = rgb_features * rgb_mask.view(-1, 1, 1, 1)
+        depth_features = depth_features * depth_mask.view(-1, 1, 1, 1)
+        if self.knowledge_transfer is not None:
+            rgb_features, depth_features = self.knowledge_transfer(
+                rgb_features, depth_features, rgb_mask, depth_mask
             )
-        return rgb_features, depth_features, availability
+        fused = self.fusion(rgb_features, depth_features, rgb_mask, depth_mask)
+        output_size = (height, width)
+        return {
+            "logits": self.decoder(fused, output_size),
+            "rgb_logits": torch.nn.functional.interpolate(
+                self.rgb_classifier(rgb_features),
+                size=output_size,
+                mode="bilinear",
+                align_corners=False,
+            ),
+            "depth_logits": torch.nn.functional.interpolate(
+                self.depth_classifier(depth_features),
+                size=output_size,
+                mode="bilinear",
+                align_corners=False,
+            ),
+        }
 
-    def forward(
-        self,
-        rgb: Tensor | None = None,
-        depth: Tensor | None = None,
-        modality_mask: Tensor | None = None,
-    ) -> Tensor:
-        rgb_features, depth_features, availability = self.encode_modalities(
-            rgb, depth, modality_mask
-        )
-        fused = self.fusion(rgb_features, depth_features, availability)
-        input_tensor = rgb if rgb is not None else depth
-        assert input_tensor is not None
-        return self.decoder(fused, input_tensor.shape[-2:])
+    @staticmethod
+    def _availability(
+        configured: bool | torch.Tensor | None,
+        input_present: bool,
+        batch_size: int,
+        device: torch.device,
+    ) -> torch.Tensor:
+        if configured is None:
+            return torch.full((batch_size,), input_present, dtype=torch.bool, device=device)
+        mask = torch.as_tensor(configured, dtype=torch.bool, device=device)
+        if mask.ndim == 0:
+            mask = mask.expand(batch_size)
+        if mask.shape != (batch_size,):
+            raise ValueError(
+                f"Availability mask must be scalar or shape ({batch_size},); "
+                f"got {tuple(mask.shape)}."
+            )
+        if torch.any(mask) and not input_present:
+            raise ValueError(
+                "A modality cannot be marked available when its input tensor is missing."
+            )
+        return mask

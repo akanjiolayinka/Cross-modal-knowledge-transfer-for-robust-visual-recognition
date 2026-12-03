@@ -1,5 +1,5 @@
 """RGB-D segmentation model components."""
 
-from models.segmentation_model import RGBDSegmentationModel
+from models.segmentation_model import SegmentationModel
 
-__all__ = ["RGBDSegmentationModel"]
+__all__ = ["SegmentationModel"]

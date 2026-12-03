@@ -1,29 +1,35 @@
-"""Simple bidirectional global-context transfer between modality features."""
+"""Availability-aware bidirectional feature transfer."""
+
+from __future__ import annotations
 
 import torch
-import torch.nn as nn
-from torch import Tensor
+from torch import nn
 
 
-class CrossModalTransfer(nn.Module):
-    """Condition each available stream on pooled features from the other stream."""
+class CrossModalKnowledgeTransfer(nn.Module):
+    """Add gated residual information from each available modality to the other."""
 
     def __init__(self, channels: int) -> None:
         super().__init__()
-        self.depth_to_rgb = nn.Linear(channels, channels)
-        self.rgb_to_depth = nn.Linear(channels, channels)
-        self.rgb_scale = nn.Parameter(torch.tensor(0.1))
-        self.depth_scale = nn.Parameter(torch.tensor(0.1))
+        self.rgb_projection = nn.Conv2d(channels, channels, kernel_size=1, bias=False)
+        self.depth_projection = nn.Conv2d(channels, channels, kernel_size=1, bias=False)
+        self.rgb_gate = nn.Sequential(nn.Conv2d(channels * 2, channels, 1), nn.Sigmoid())
+        self.depth_gate = nn.Sequential(nn.Conv2d(channels * 2, channels, 1), nn.Sigmoid())
 
     def forward(
-        self, rgb: Tensor, depth: Tensor, availability: Tensor
-    ) -> tuple[Tensor, Tensor]:
-        rgb_available = availability[:, 0:1].to(dtype=rgb.dtype)[:, :, None, None]
-        depth_available = availability[:, 1:2].to(dtype=depth.dtype)[:, :, None, None]
-        rgb_context = depth.mean(dim=(2, 3))
-        depth_context = rgb.mean(dim=(2, 3))
-        rgb_message = torch.tanh(self.depth_to_rgb(rgb_context))[:, :, None, None]
-        depth_message = torch.tanh(self.rgb_to_depth(depth_context))[:, :, None, None]
-        rgb = rgb + self.rgb_scale * rgb_message * depth_available
-        depth = depth + self.depth_scale * depth_message * rgb_available
-        return rgb, depth
+        self,
+        rgb_features: torch.Tensor,
+        depth_features: torch.Tensor,
+        rgb_available: torch.Tensor,
+        depth_available: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        rgb_gate = self.rgb_gate(torch.cat((rgb_features, depth_features), dim=1))
+        depth_gate = self.depth_gate(torch.cat((depth_features, rgb_features), dim=1))
+        rgb_transferred = rgb_features + rgb_gate * self.depth_projection(depth_features)
+        depth_transferred = depth_features + depth_gate * self.rgb_projection(rgb_features)
+        rgb_source_available = depth_available.view(-1, 1, 1, 1).to(rgb_features.dtype)
+        depth_source_available = rgb_available.view(-1, 1, 1, 1).to(depth_features.dtype)
+        return (
+            rgb_features + rgb_source_available * (rgb_transferred - rgb_features),
+            depth_features + depth_source_available * (depth_transferred - depth_features),
+        )

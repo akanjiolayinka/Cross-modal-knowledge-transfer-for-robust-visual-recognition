@@ -1,20 +1,36 @@
-"""Availability-aware feature fusion."""
+"""Modality availability-aware feature fusion."""
 
-import torch.nn as nn
-from torch import Tensor
+from __future__ import annotations
 
-from models.encoders import ConvBlock
+import torch
+from torch import nn
 
 
-class ModalityFusion(nn.Module):
-    """Fuse aligned RGB and depth features with explicit availability channels."""
+class FeatureFusion(nn.Module):
+    """Fuse masked RGB and depth features without treating absent inputs as evidence."""
 
     def __init__(self, channels: int) -> None:
         super().__init__()
-        self.fuse = ConvBlock(channels * 2 + 2, channels, stride=1)
+        self.fusion = nn.Sequential(
+            nn.Conv2d(channels * 2 + 2, channels, kernel_size=1, bias=False),
+            nn.BatchNorm2d(channels),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(channels, channels, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm2d(channels),
+            nn.ReLU(inplace=True),
+        )
 
-    def forward(self, rgb: Tensor, depth: Tensor, availability: Tensor) -> Tensor:
-        batch, _, height, width = rgb.shape
-        flags = availability.to(dtype=rgb.dtype)[:, :, None, None]
-        flags = flags.expand(batch, 2, height, width)
-        return self.fuse(torch.cat((rgb, depth, flags), dim=1))
+    def forward(
+        self,
+        rgb_features: torch.Tensor,
+        depth_features: torch.Tensor,
+        rgb_available: torch.Tensor,
+        depth_available: torch.Tensor,
+    ) -> torch.Tensor:
+        batch, _, height, width = rgb_features.shape
+        availability = torch.stack((rgb_available, depth_available), dim=1)
+        availability = availability.to(rgb_features.dtype)[:, :, None, None]
+        availability = availability.expand(batch, 2, height, width)
+        return self.fusion(
+            torch.cat((rgb_features, depth_features, availability), dim=1)
+        )

@@ -1,21 +1,31 @@
-import unittest
+"""Model shape and availability tests (defined for future execution)."""
 
+import pytest
 import torch
 
-from models.segmentation_model import RGBDSegmentationModel
+from models.segmentation_model import SegmentationModel
 
 
-class SegmentationModelTest(unittest.TestCase):
-    def test_logits_match_input_resolution_for_each_modality_mode(self) -> None:
-        model = RGBDSegmentationModel(num_classes=5, base_channels=32)
-        rgb = torch.randn(2, 3, 64, 80)
-        depth = torch.rand(2, 1, 64, 80)
-        for rgb_input, depth_input in ((rgb, depth), (rgb, None), (None, depth)):
-            logits = model(rgb_input, depth_input)
-            self.assertEqual(tuple(logits.shape), (2, 5, 64, 80))
+def test_rgbd_model_outputs_full_resolution_logits() -> None:
+    model = SegmentationModel(num_classes=4, width=4)
+    outputs = model(torch.randn(2, 3, 64, 80), torch.randn(2, 1, 64, 80))
 
-    def test_rejects_batch_rows_with_no_available_modality(self) -> None:
-        model = RGBDSegmentationModel(num_classes=2, base_channels=32)
-        rgb = torch.randn(2, 3, 32, 32)
-        with self.assertRaisesRegex(ValueError, "At least one modality"):
-            model(rgb, None, modality_mask=torch.tensor([[True, False], [False, False]]))
+    assert outputs["logits"].shape == (2, 4, 64, 80)
+
+
+def test_model_rejects_both_modalities_missing() -> None:
+    model = SegmentationModel(num_classes=4, width=4)
+
+    with pytest.raises(ValueError, match="At least one modality tensor"):
+        model(None, None)
+
+
+def test_missing_depth_is_masked_for_each_batch_item() -> None:
+    model = SegmentationModel(num_classes=4, width=4)
+    rgb = torch.randn(2, 3, 64, 80)
+    depth = torch.full((2, 1, 64, 80), float("nan"))
+
+    outputs = model(rgb, depth, depth_available=False)
+
+    assert torch.isfinite(outputs["logits"]).all()
+    assert outputs["logits"].shape == (2, 4, 64, 80)

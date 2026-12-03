@@ -1,24 +1,26 @@
-import unittest
+"""Segmentation metric tests (defined for future execution)."""
 
+import pytest
 import torch
 
 from evaluation.metrics import SegmentationMetrics
 
 
-class SegmentationMetricsTest(unittest.TestCase):
-    def test_confusion_iou_accuracy_and_ignored_labels(self) -> None:
-        metrics = SegmentationMetrics(num_classes=2, ignore_index=255)
-        prediction = torch.tensor([[[0, 1], [1, 0]]])
-        target = torch.tensor([[[0, 1], [0, 255]]])
-        metrics.update(prediction, target)
-        result = metrics.compute()
-        self.assertAlmostEqual(result["pixel_accuracy"], 2 / 3)
-        self.assertAlmostEqual(result["mean_iou"], (0.5 + 0.5) / 2)
-        self.assertEqual(result["confusion_matrix"], [[1, 1], [0, 1]])
+def test_confusion_metrics_ignore_labels_and_absent_classes() -> None:
+    metrics = SegmentationMetrics(num_classes=4, ignore_index=255)
+    predictions = torch.tensor([[[0, 1, 2, 1]]])
+    targets = torch.tensor([[[0, 1, 1, 255]]])
+    metrics.update(predictions, targets)
 
-    def test_absent_class_is_excluded_from_mean_iou(self) -> None:
-        metrics = SegmentationMetrics(num_classes=3)
-        metrics.update(torch.tensor([[0, 0]]), torch.tensor([[0, 0]]))
-        result = metrics.compute()
-        self.assertEqual(result["mean_iou"], 1.0)
-        self.assertIsNone(result["per_class_iou"][1])
+    assert metrics.pixel_accuracy() == pytest.approx(2 / 3)
+    assert metrics.per_class_iou()[0].item() == pytest.approx(1.0)
+    assert metrics.per_class_iou()[1].item() == pytest.approx(0.5)
+    assert metrics.per_class_iou()[2].item() == pytest.approx(0.0)
+    assert torch.isnan(metrics.per_class_iou()[3])
+
+
+def test_empty_metrics_raise_instead_of_dividing_by_zero() -> None:
+    metrics = SegmentationMetrics(num_classes=2)
+
+    with pytest.raises(ValueError, match="no valid labels"):
+        metrics.mean_iou()

@@ -1,5 +1,5 @@
-"""Dataset loading and preprocessing utilities."""
+"""Dataset loading and aligned preprocessing utilities."""
 
-from data.dataset import RGBDSegmentationDataset
+from data.dataset import NYUDepthV2Dataset, SUNRGBDDataset
 
-__all__ = ["RGBDSegmentationDataset"]
+__all__ = ["NYUDepthV2Dataset", "SUNRGBDDataset"]

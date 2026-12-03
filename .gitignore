@@ -1,14 +1,25 @@
 __pycache__/
 *.py[cod]
-.pytest_cache/
-.ruff_cache/
+*.egg-info/
 .venv/
 venv/
-data/raw/
-data/processed/
-checkpoints/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Local datasets and generated outputs
+data/nyu_depth_v2/
+data/sun_rgbd/
+data/local/
 results/*
 !results/.gitkeep
+checkpoints/
 *.pt
 *.pth
 *.ckpt
+
+# Editor and operating-system files
+.DS_Store
+.vscode/

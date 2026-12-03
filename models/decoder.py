@@ -1,18 +1,26 @@
-"""Segmentation head operating on fused features."""
+"""Pixel-wise segmentation decoder."""
 
-import torch.nn as nn
-import torch.nn.functional as F
-from torch import Tensor
+from __future__ import annotations
 
-from models.encoders import ConvBlock
+import torch
+from torch import nn
+from torch.nn import functional as F
 
 
 class SegmentationDecoder(nn.Module):
-    def __init__(self, feature_channels: int, num_classes: int) -> None:
-        super().__init__()
-        self.refine = ConvBlock(feature_channels, feature_channels, stride=1)
-        self.classifier = nn.Conv2d(feature_channels, num_classes, kernel_size=1)
+    """Project fused features to class logits at a requested output resolution."""
 
-    def forward(self, features: Tensor, output_size: tuple[int, int]) -> Tensor:
-        logits = self.classifier(self.refine(features))
+    def __init__(self, in_channels: int, num_classes: int) -> None:
+        super().__init__()
+        if num_classes <= 0:
+            raise ValueError(f"num_classes must be positive; got {num_classes}.")
+        self.classifier = nn.Sequential(
+            nn.Conv2d(in_channels, in_channels // 2, kernel_size=3, padding=1, bias=False),
+            nn.BatchNorm2d(in_channels // 2),
+            nn.ReLU(inplace=True),
+            nn.Conv2d(in_channels // 2, num_classes, kernel_size=1),
+        )
+
+    def forward(self, features: torch.Tensor, output_size: tuple[int, int]) -> torch.Tensor:
+        logits = self.classifier(features)
         return F.interpolate(logits, size=output_size, mode="bilinear", align_corners=False)

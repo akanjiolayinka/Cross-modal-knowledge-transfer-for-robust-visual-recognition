@@ -1,1 +1,1 @@
-"""Controlled missing-modality and corruption utilities."""
+"""Simple modality stress-test and ablation helpers."""

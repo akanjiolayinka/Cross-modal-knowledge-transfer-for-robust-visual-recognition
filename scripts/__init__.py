@@ -1,1 +1,1 @@
-"""Command-line entry points."""
+"""Command-line entry points for training, evaluation, and prediction."""

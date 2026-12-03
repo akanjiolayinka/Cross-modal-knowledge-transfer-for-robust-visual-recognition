@@ -1,87 +1,129 @@
-"""Evaluation entry point for standard and robustness scenarios."""
+"""Evaluate a local segmentation checkpoint on a configured dataset split."""
+
+from __future__ import annotations
 
 import argparse
 import json
 from pathlib import Path
-from typing import Any
 
 import torch
-from torch.utils.data import DataLoader
+from tqdm import tqdm
 
-from data.dataset import RGBDSegmentationDataset
 from evaluation.metrics import SegmentationMetrics
-from evaluation.robustness import performance_degradation
-from experiments.missing_modality import availability_for
-from experiments.modality_corruption import corrupt
-from models.segmentation_model import RGBDSegmentationModel
+from experiments.missing_modality import availability_masks
+from experiments.modality_corruption import corrupt_depth, corrupt_rgb
+from scripts.common import create_dataloader, load_model_checkpoint, move_batch
 from utils.config import load_config
 from utils.device import get_device
-from utils.reproducibility import seed_everything
 
 
-def main() -> None:
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument("--checkpoint", required=True)
-    parser.add_argument("--output", default="results/evaluation.json")
-    args = parser.parse_args()
+    parser.add_argument("--split", choices=("train", "validation"), default="validation")
+    parser.add_argument(
+        "--condition", choices=("complete", "missing_rgb", "missing_depth"), default=None
+    )
+    parser.add_argument(
+        "--corruption",
+        choices=(
+            "none",
+            "rgb_noise",
+            "rgb_blur",
+            "rgb_motion_blur",
+            "depth_noise",
+            "depth_missing",
+            "depth_dropout",
+            "depth_partial",
+        ),
+        default=None,
+    )
+    parser.add_argument("--severity", type=float, default=None)
+    parser.add_argument("--output", default=None, help="Optional JSON result path.")
+    return parser.parse_args()
+
+
+def main() -> None:
+    args = parse_args()
     config = load_config(args.config)
-    seed_everything(config.get("seed", 42))
-    device = get_device(config.get("device", "auto"))
-    dataset_config = config["dataset"]
-    dataset = RGBDSegmentationDataset(
-        root=dataset_config["root"],
-        manifest=dataset_config.get("test_csv", dataset_config.get("val_csv", "test.csv")),
-        image_size=tuple(dataset_config["image_size"]),
-        depth_scale=dataset_config.get("depth_scale", 0.001),
-        depth_max_m=dataset_config.get("depth_max_m", 10.0),
-        rgb_mean=dataset_config.get("rgb_mean"),
-        rgb_std=dataset_config.get("rgb_std"),
+    device = get_device(config["training"].get("device", "auto"))
+    config, model, _ = load_model_checkpoint(args.config, args.checkpoint, device)
+    experiment = config.get("experiment", {})
+    condition = args.condition or experiment.get("condition", "complete")
+    corruption = args.corruption or experiment.get("corruption", "none")
+    severity = args.severity
+    if severity is None:
+        severity = experiment.get("severity", 0.1)
+    if condition not in {"complete", "missing_rgb", "missing_depth"}:
+        raise ValueError(f"Unsupported evaluation condition: {condition!r}.")
+    valid_corruptions = {
+        "none",
+        "rgb_noise",
+        "rgb_blur",
+        "rgb_motion_blur",
+        "depth_noise",
+        "depth_missing",
+        "depth_dropout",
+        "depth_partial",
+    }
+    if corruption not in valid_corruptions:
+        raise ValueError(
+            f"Unsupported corruption {corruption!r}; choose from {sorted(valid_corruptions)}."
+        )
+    if condition == "missing_rgb" and config["model"]["modality"] == "rgb":
+        raise ValueError("A RGB-only model cannot be evaluated with RGB marked missing.")
+    if condition == "missing_depth" and config["model"]["modality"] == "depth":
+        raise ValueError("A depth-only model cannot be evaluated with depth marked missing.")
+    loader = create_dataloader(config, args.split)
+    metrics = SegmentationMetrics(
+        config["dataset"]["num_classes"], config["dataset"].get("ignore_index", 255)
     )
-    loader = DataLoader(dataset, batch_size=1, shuffle=False)
-    num_classes = int(dataset_config["num_classes"])
-    ignore_index = int(dataset_config.get("ignore_index", 255))
-    model = RGBDSegmentationModel(
-        num_classes,
-        int(config["model"].get("base_channels", 64)),
-        bool(config["model"].get("cross_modal_transfer", True)),
-    ).to(device)
-    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
-    model.load_state_dict(checkpoint["model_state_dict"])
-    model.eval()
-    scenarios = config.get("evaluation", {}).get(
-        "scenarios", [{"name": "rgbd", "available": ["rgb", "depth"]}]
-    )
-    results: dict[str, Any] = {}
+    model_configured_modality = config["model"]["modality"]
     with torch.inference_mode():
-        for scenario in scenarios:
-            metrics = SegmentationMetrics(num_classes, ignore_index)
-            available = scenario.get("available", ["rgb", "depth"])
-            for batch in loader:
-                rgb = batch["rgb"].to(device)
-                depth = batch["depth"].to(device)
-                target = batch["label"].to(device)
-                rgb, depth = corrupt(
-                    rgb, depth, scenario.get("corruption"),
-                    float(scenario.get("severity", 0)),
-                )
-                mask = availability_for(target.shape[0], available, device)
-                logits = model(
-                    rgb if "rgb" in available else None,
-                    depth if "depth" in available else None,
-                    modality_mask=mask,
-                )
-                metrics.update(logits, target)
-            results[scenario["name"]] = metrics.compute()
-    if "rgbd" in results:
-        baseline = float(results["rgbd"]["mean_iou"])
-        for name, result in results.items():
-            result["miou_degradation_from_rgbd"] = performance_degradation(
-                baseline, float(result["mean_iou"])
+        for batch in tqdm(loader, desc="evaluation"):
+            batch = move_batch(batch, device)
+            rgb_available, depth_available = availability_masks(
+                batch["label"].shape[0], device, condition
             )
-    output = Path(args.output)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(results, indent=2, allow_nan=False), encoding="utf-8")
+            if model_configured_modality == "rgb":
+                depth_available.zero_()
+            elif model_configured_modality == "depth":
+                rgb_available.zero_()
+            if corruption == "rgb_noise":
+                batch["rgb"] = corrupt_rgb(batch["rgb"], "gaussian_noise", severity)
+            elif corruption == "rgb_blur":
+                batch["rgb"] = corrupt_rgb(batch["rgb"], "blur", severity)
+            elif corruption == "rgb_motion_blur":
+                batch["rgb"] = corrupt_rgb(batch["rgb"], "motion_blur", severity)
+            elif corruption == "depth_noise":
+                batch["depth"] = corrupt_depth(batch["depth"], "gaussian_noise", severity)
+            elif corruption == "depth_missing":
+                batch["depth"] = corrupt_depth(batch["depth"], "missing_pixels", severity)
+            elif corruption == "depth_dropout":
+                batch["depth"] = corrupt_depth(batch["depth"], "dropout", severity)
+            elif corruption == "depth_partial":
+                batch["depth"] = corrupt_depth(batch["depth"], "partial", severity)
+            outputs = model(
+                batch["rgb"],
+                batch["depth"],
+                rgb_available=rgb_available,
+                depth_available=depth_available,
+            )
+            metrics.update(outputs["logits"], batch["label"])
+    result = {
+        "condition": condition,
+        "corruption": corruption,
+        "severity": severity if corruption != "none" else None,
+        **metrics.compute(),
+    }
+    print(json.dumps(result, indent=2, allow_nan=False))
+    if args.output:
+        output_path = Path(args.output)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(
+            json.dumps(result, indent=2, allow_nan=False), encoding="utf-8"
+        )
 
 
 if __name__ == "__main__":

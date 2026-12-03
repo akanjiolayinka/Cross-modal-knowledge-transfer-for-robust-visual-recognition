@@ -1,1 +1,1 @@
-"""Shared configuration, device, and reproducibility utilities."""
+"""Configuration, reproducibility, and device helpers."""

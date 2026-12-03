@@ -1,26 +1,18 @@
-# Research structure
+# Suggested research structure
 
-## Problem
+1. **Introduction:** RGB-D sensing, modality failures, motivation, questions,
+   and contributions supported by the completed study.
+2. **Related work:** RGB-D segmentation, knowledge transfer, missing-modality
+   learning, and robustness evaluation.
+3. **Method:** Encoders, cross-modal transfer, availability-aware fusion,
+   decoder, objectives, and complexity.
+4. **Experimental protocol:** Datasets, splits, label mapping, preprocessing,
+   baselines, corruption definitions, and implementation details.
+5. **Results:** Complete, missing, and corrupted modality metrics, ablations,
+   and resource measurements, all backed by actual runs.
+6. **Analysis:** Failure cases, limitations, and generalisation.
+7. **Conclusion:** Findings tied to the research questions and supported by
+   evidence.
 
-RGB-D semantic segmentation may degrade when either sensor is unavailable or
-corrupted.
-
-## Implemented baseline
-
-Separate RGB and depth encoders produce aligned feature maps. A small
-bidirectional module adds pooled context from the other available modality,
-availability-aware fusion combines the features, and a decoder predicts
-full-resolution class logits.
-
-## Evaluation plan
-
-Compare RGB-only, depth-only, and RGB-D availability conditions and controlled
-input corruptions using mIoU, per-class IoU, pixel accuracy, and the change in
-mIoU relative to the complete-modality baseline.
-
-## Open research work
-
-The dataset splits and class mapping must be defined for each dataset. The
-transfer baseline needs literature-based justification and empirical
-comparison. No results or claims of improvement are available until experiments
-are run and independently reviewed.
+This is a manuscript outline, not a project schedule or a statement that
+experiments have been conducted.

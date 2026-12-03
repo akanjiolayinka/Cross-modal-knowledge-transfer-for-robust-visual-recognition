@@ -1,20 +1,19 @@
-import tempfile
-import unittest
+"""Configuration loader tests (defined for future execution)."""
+
 from pathlib import Path
+
+import pytest
 
 from utils.config import load_config
 
 
-class ConfigTest(unittest.TestCase):
-    def test_loads_valid_configuration(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "config.yaml"
-            path.write_text("dataset:\n  num_classes: 3\nmodel: {}\n", encoding="utf-8")
-            self.assertEqual(load_config(path)["dataset"]["num_classes"], 3)
+def test_loads_rgbd_configuration() -> None:
+    config = load_config(Path(__file__).parents[1] / "configs" / "rgbd.yaml")
 
-    def test_missing_required_section_is_reported(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "config.yaml"
-            path.write_text("model: {}\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "dataset"):
-                load_config(path)
+    assert config["model"]["modality"] == "rgbd"
+    assert config["dataset"]["num_classes"] > 0
+
+
+def test_rejects_missing_configuration(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="Configuration file not found"):
+        load_config(tmp_path / "missing.yaml")

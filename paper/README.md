@@ -1,6 +1,7 @@
 # Research notes
 
-This directory is reserved for research writing. No literature review,
-manuscript, or experimental result is represented as complete in the current
-repository. Cite and verify primary sources before making claims about novelty
-or prior work.
+This directory records the implemented scope and research framing. It does not
+contain experimental results or a completed literature review.
+
+See [literature_review.md](literature_review.md) for a reading outline and
+[research_structure.md](research_structure.md) for a suggested paper structure.
